@@ -26,6 +26,14 @@
     document.body.appendChild(m);
     if (onMount) onMount(m);
   }
+  // In-page confirmation dialog (native browser dialogs are blocked in some embeds).
+  function askConfirm(message, yesLabel, onYes) {
+    modal(`<h3>${esc(message)}</h3><div class="pc-actions"><button class="btn primary" id="cf-yes">${esc(yesLabel)}</button><button class="btn ghost" id="cf-no">Cancel</button></div>`, (m) => {
+      m.querySelector("#cf-yes").addEventListener("click", () => { closeModal(); onYes(); });
+      m.querySelector("#cf-no").addEventListener("click", closeModal);
+      m.querySelector("#cf-yes").focus();
+    });
+  }
   function closeModal() { const m = $(".modal-backdrop"); if (m) m.remove(); }
   function attempt(fn) {
     try { fn(); return true; } catch (e) { toast(e.message, "error"); return false; }
@@ -193,7 +201,7 @@
     const on = (id, fn) => { const el = $("#" + id); if (el) el.addEventListener("click", fn); };
     on("autopick", () => { const p = E.cpuChoice(me); if (attempt(() => E.makePick(p.id))) { toast("Auto-picked " + p.name, "ok"); render(); } });
     on("skip", () => { E.simDraftUntilUser(false); render(); });
-    on("autodraft", () => { if (confirm("Let the computer draft the rest of your team?")) { E.simDraftUntilUser(true); render(); } });
+    on("autodraft", () => askConfirm("Let the computer draft the rest of your team?", "Auto-draft", () => { E.simDraftUntilUser(true); render(); }));
     if (live) scheduleCpuPicks();
     if (!live && L.draft.picks.length && sessionStorage.getItem("ccsDraftCelebrated") !== L.created) {
       try { sessionStorage.setItem("ccsDraftCelebrated", L.created); } catch (e) { /* ignore */ }
@@ -265,7 +273,7 @@
     }));
     app.querySelectorAll("[data-drop]").forEach(b => b.addEventListener("click", () => {
       const p = E.player(b.dataset.drop);
-      if (confirm("Drop " + p.name + "? They'll become a free agent.")) { attempt(() => E.addDrop(t, null, p.id)); toast("Dropped " + p.name); render(); }
+      askConfirm("Drop " + p.name + "? They'll become a free agent.", "Drop player", () => { if (attempt(() => E.addDrop(t, null, p.id))) toast("Dropped " + p.name); render(); });
     }));
     const bl = $("#bestlineup");
     if (bl) bl.addEventListener("click", () => { E.setBestLineup(t); E.save(); toast("Lineup optimized by projection", "ok"); render(); });
@@ -420,7 +428,7 @@
     app.querySelectorAll("[data-add]").forEach(b => b.addEventListener("click", () => addFlow(b.dataset.add)));
     app.querySelectorAll("[data-drop]").forEach(b => b.addEventListener("click", () => {
       const p = E.player(b.dataset.drop);
-      if (confirm("Drop " + p.name + "?")) { attempt(() => E.addDrop(me, null, p.id)); render(); }
+      askConfirm("Drop " + p.name + "? They'll become a free agent.", "Drop player", () => { if (attempt(() => E.addDrop(me, null, p.id))) toast("Dropped " + p.name); render(); });
     }));
   }
   function addFlow(pid) {
@@ -559,7 +567,7 @@
       <h3>Roster</h3><p>${E.SLOTS.join(", ")}, ${E.BENCH} BN · max per position: ${Object.entries(E.POS_MAX).map(([k, v]) => k + " " + v).join(", ")}</p></section>
     </div>`;
     $("#adv").addEventListener("click", doAdvance);
-    $("#reset").addEventListener("click", () => { if (confirm("Delete this league? This can't be undone.")) { E.reset(); location.hash = ""; render(); } });
+    $("#reset").addEventListener("click", () => askConfirm("Delete this league? This can't be undone.", "Delete league", () => { E.reset(); location.hash = ""; render(); }));
     $("#export").addEventListener("click", () => {
       const blob = new Blob([JSON.stringify(E.L, null, 1)], { type: "application/json" });
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "ccs-fantasy-league-backup.json"; a.click();
