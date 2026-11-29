@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CCS Gridiron Fantasy</title>
+  <meta name="description" content="Fantasy football for California Central Coast Section high school football.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏈</text></svg>">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#league" class="brand"><span class="ball">🏈</span> CCS Gridiron <span>Fantasy</span></a>
+      <div class="league-meta"><span id="league-name"></span><span id="week-info" class="pill"></span></div>
+    </div>
+    <nav id="nav" class="nav"></nav>
+  </header>
+  <div id="sample-banner" class="banner" hidden>
+    <b>Sample data:</b> these are real CCS schools but <b>made-up players and stats</b>.
+    To use real MaxPreps rosters and stats, run <code>scripts/maxpreps_sync.py</code> (see README) and import the file under Commissioner.
+  </div>
+  <main id="app" class="container"><p class="muted">Loading…</p></main>
+  <footer class="container footer muted small">
+    Fan-made fantasy game. Not affiliated with CIF-CCS, MaxPreps, Yahoo, or any school.
+  </footer>
+  <script src="js/schools.js"></script>
+  <script src="js/sample-data.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
