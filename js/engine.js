@@ -101,9 +101,19 @@
   const CPU_MANAGERS = ["Coach K", "Big Mike", "Tina", "Rafa", "Dev", "Priya", "Joey", "Sam", "Lupe", "Marco", "Ana", "Theo"];
   const TEAM_COLORS = ["#6001d2", "#0f69ff", "#ff520d", "#1ac567", "#ff0b80", "#00a3c4", "#ffa700", "#7759ff", "#e0004d", "#188fff", "#3d9e00", "#a64dff"];
 
-  function save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(L)); } catch (e) { /* storage unavailable */ } }
+  // Persistence hook. Local mode writes localStorage; shared (multiplayer)
+  // mode replaces this with a no-op and writes the whole state after each change.
+  let persist = (state) => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* storage unavailable */ } };
+  function save() { persist(L); }
+  function setPersist(fn) { persist = fn; }
+  function setState(state) { L = state; if (L) L.teams.forEach(t => (t.cpu = !t.ownerId)); }
+  // The viewer's id: "local" in single-player mode, the platform user id when shared.
+  let me = "local";
+  function setMe(id) { me = id; }
   function load() {
     try { const raw = localStorage.getItem(STORAGE_KEY); L = raw ? JSON.parse(raw) : null; } catch (e) { L = null; }
+    if (L && L.userTeam != null && !L.teams.some(t => t.ownerId)) { L.teams[L.userTeam].ownerId = "local"; delete L.userTeam; } // older saves
+    if (L) { L.trades = L.trades || []; L.commissioner = L.commissioner || "local"; }
     return L;
   }
   function reset() { L = null; try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ } }
@@ -124,25 +134,25 @@
     return rounds;
   }
 
-  function createLeague({ leagueName, teamName, managerName, teamCount, draftSlot }) {
+  function createLeague({ leagueName, teamName, managerName, teamCount, draftSlot, shared }) {
     const weeks = totalWeeks();
     const regWeeks = Math.max(1, weeks - 2);
     const teams = [];
     const r = rng(Date.now() & 0xffff);
     const names = CPU_NAMES.slice().sort(() => r() - 0.5);
     for (let i = 0; i < teamCount; i++) {
-      teams.push({ id: i, name: names[i], manager: CPU_MANAGERS[i % CPU_MANAGERS.length], color: TEAM_COLORS[i], cpu: true,
+      teams.push({ id: i, name: names[i], manager: CPU_MANAGERS[i % CPU_MANAGERS.length], color: TEAM_COLORS[i], cpu: true, ownerId: null,
         roster: [], lineup: SLOTS.map(() => null), history: {} });
     }
-    const userId = draftSlot === "random" ? Math.floor(r() * teamCount) : Math.min(teamCount, Math.max(1, +draftSlot)) - 1;
-    Object.assign(teams[userId], { name: teamName || "My Team", manager: managerName || "You", cpu: false });
+    const userId = shared || draftSlot === "random" ? Math.floor(r() * teamCount) : Math.min(teamCount, Math.max(1, +draftSlot)) - 1;
+    Object.assign(teams[userId], { name: teamName || "My Team", manager: managerName || "You", cpu: false, ownerId: me });
     const rounds = roundRobin(teamCount);
     const schedule = {};
     for (let w = 1; w <= regWeeks; w++) schedule[w] = rounds[(w - 1) % rounds.length];
     L = {
       version: 1, name: leagueName || "CCS Gridiron League", created: new Date().toISOString(),
       dataSource: D.data.source, season: D.data.season,
-      teamCount, userTeam: userId, teams, phase: "draft",
+      teamCount, teams, phase: shared ? "lobby" : "draft", shared: !!shared, commissioner: me, trades: [],
       draft: { order: teams.map(t => t.id), picks: [], rounds: Math.max(1, Math.min(ROSTER_MAX, Math.floor(D.data.players.length / teamCount))) },
       schedule, regWeeks, playoffTeams: Math.min(4, teamCount), playoffs: {},
       currentWeek: 1, results: {}, transactions: [],
@@ -152,13 +162,47 @@
   }
 
   const team = (id) => L.teams[id];
-  const userTeam = () => L.teams[L.userTeam];
+  const userTeam = () => (L ? L.teams.find(t => t.ownerId && t.ownerId === me) || null : null);
+  const isCommissioner = () => !!L && L.commissioner === me;
+
+  // ---------- Lobby (shared leagues) ----------
+  function claimTeam(teamId, teamName) {
+    if (userTeam()) throw new Error("You already manage " + userTeam().name + ".");
+    const t = team(teamId);
+    if (t.ownerId) throw new Error("Someone just claimed that team. Pick another.");
+    Object.assign(t, { ownerId: me, cpu: false, name: (teamName || "").trim().slice(0, 32) || t.name, manager: "" });
+    log("info", t.id, "A new manager joined and took over " + t.name);
+    save();
+  }
+  function renameTeam(teamId, name) {
+    const t = team(teamId);
+    if (t.ownerId !== me) throw new Error("You can only rename your own team.");
+    t.name = (name || "").trim().slice(0, 32) || t.name;
+    save();
+  }
+  function releaseTeam(teamId) {
+    const t = team(teamId);
+    if (t.ownerId !== me && !isCommissioner()) throw new Error("Only the commissioner can remove another manager.");
+    Object.assign(t, { ownerId: null, cpu: true, manager: CPU_MANAGERS[t.id % CPU_MANAGERS.length] });
+    if (L.phase === "season") setBestLineup(t);
+    log("info", t.id, t.name + " is now run by the computer");
+    save();
+  }
+  function startDraft() {
+    if (L.phase !== "lobby") throw new Error("The draft has already started.");
+    const r = rng(Date.now() & 0xffff);
+    L.draft.order = L.teams.map(t => t.id).sort(() => r() - 0.5);
+    L.phase = "draft";
+    log("info", null, "The draft has started");
+    save();
+  }
   function ownerOf(pid) {
     for (const t of L.teams) if (t.roster.includes(pid)) return t;
     return null;
   }
   function log(type, teamId, desc) {
     L.transactions.unshift({ week: L.currentWeek, type, team: teamId, desc, ts: Date.now() });
+    if (L.transactions.length > 200) L.transactions.length = 200;
   }
 
   // ---------- Projections & value ----------
@@ -358,6 +402,42 @@
     if (cpuGets >= cpuGives * 1.08 + 0.5) return { ok: true, reason: toTeam.manager + " accepts!" };
     return { ok: false, reason: toTeam.manager + " declines. (They value their side at " + cpuGives.toFixed(1) + ", yours at " + cpuGets.toFixed(1) + ".)" };
   }
+  function owns(t, ids) { return ids.every(id => t.roster.includes(id)); }
+  // Human-to-human offers wait for the other manager; CPU teams answer at once.
+  function proposeTrade(fromId, toId, give, get) {
+    const a = team(fromId), b = team(toId);
+    if (a.ownerId !== me) throw new Error("You can only trade from your own team.");
+    if (!owns(a, give) || !owns(b, get)) throw new Error("Those players aren't on those rosters anymore.");
+    const res = evaluateTrade(a, b, give, get);
+    if (b.cpu) { if (res.ok) executeTrade(a, b, give, get); return res; }
+    if (!res.ok && !/declines/.test(res.reason)) return res; // a rule problem, not a value judgement
+    L.trades = L.trades || [];
+    L.trades.unshift({ id: Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), from: a.id, to: b.id, give, get, week: L.currentWeek, status: "pending" });
+    L.trades = L.trades.filter((t, i) => t.status === "pending" || i < 40);
+    log("trade", a.id, a.name + " sent a trade offer to " + b.name);
+    save();
+    return { ok: true, pending: true, reason: "Offer sent to " + b.name + "." };
+  }
+  function respondTrade(tradeId, accept) {
+    const tr = (L.trades || []).find(t => t.id === tradeId);
+    if (!tr || tr.status !== "pending") throw new Error("That offer is no longer open.");
+    const a = team(tr.from), b = team(tr.to);
+    if (b.ownerId !== me) throw new Error("Only " + b.name + "'s manager can answer this offer.");
+    if (accept) {
+      if (L.phase !== "season") throw new Error("Trades are closed.");
+      if (!owns(a, tr.give) || !owns(b, tr.get)) { tr.status = "void"; save(); throw new Error("Some of those players have moved. The offer was cancelled."); }
+      executeTrade(a, b, tr.give, tr.get);
+    } else log("trade", b.id, b.name + " turned down an offer from " + a.name);
+    tr.status = accept ? "accepted" : "rejected";
+    save();
+  }
+  function cancelTrade(tradeId) {
+    const tr = (L.trades || []).find(t => t.id === tradeId);
+    if (!tr || tr.status !== "pending") return;
+    if (team(tr.from).ownerId !== me) throw new Error("Only the manager who sent it can cancel this offer.");
+    tr.status = "cancelled";
+    save();
+  }
   function executeTrade(a, b, give, get) {
     a.roster = a.roster.filter(id => !give.includes(id)).concat(get);
     b.roster = b.roster.filter(id => !get.includes(id)).concat(give);
@@ -457,7 +537,8 @@
   window.Engine = {
     SLOTS, BENCH, ROSTER_MAX, POSITIONS, POS_MAX, SCORING, PA_TIERS,
     D, loadData, player, school, totalWeeks, weekHasResults, gameFor, opponentLabel, scoreLine,
-    get L() { return L; }, save, load, reset, createLeague, team, userTeam, ownerOf,
+    get L() { return L; }, get me() { return me; }, save, load, reset, setPersist, setState, setMe, createLeague, team, userTeam, ownerOf,
+    isCommissioner, claimTeam, renameTeam, releaseTeam, startDraft, proposeTrade, respondTrade, cancelTrade,
     projection, seasonPoints, weekPoints, completedWeek, value, replacementLevels,
     onTheClock, draftDone, draftOrderTeam, availablePlayers, canRoster, makePick, cpuChoice, cpuPick, simDraftUntilUser,
     eligible, bench, emptyStarters: (t) => t.lineup.filter(x => !x).length, setBestLineup, movePlayer, lineupFor, teamWeekPoints, teamWeekProjection,
